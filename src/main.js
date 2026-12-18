@@ -24,6 +24,7 @@ import { scanImageFile } from '@dotrino/qr' // el QR del ecosistema: <dotrino-qr
 import { qrSvg } from '@dotrino/qr/svg' // el QR como SVG (emparejamiento self-vault, sesiones)
 import { makeDeviceKey, signWithDevice } from '@dotrino/identity/capabilities'
 import { keyLabel } from '@dotrino/identity/keyid'
+import { signedFor } from '@dotrino/identity/assertion'
 import { verifySession, cleanSessionScopes } from '@dotrino/identity/session'
 import { openSession, grantSession, denySession, closeSession, parseInvite, sessionCode } from '@dotrino/identity/session-flow'
 import { WebSocketProxyClient, makeEncKeypair } from '@dotrino/proxy-client'
@@ -147,6 +148,9 @@ function parseRoute() {
   // 1) DATOS en el #fragment (viajan sin tocar el servidor) — PRIORIDAD.
   if (h.startsWith('v=')) {
     try { return { mode: 'validate', payload: JSON.parse(b64urlDecode(h.slice(2))) } } catch { return { mode: 'invalid' } }
+  }
+  if (h.startsWith('node=')) {
+    try { return { mode: 'node', node: b64urlDecode(h.slice(5)) } } catch { return { mode: 'invalid' } }
   }
   if (h.startsWith('vault=')) {
     try { return { mode: 'vault', qr: JSON.parse(b64urlDecode(h.slice(6))), token: true } } catch { return { mode: 'vault', token: true } }
@@ -668,6 +672,15 @@ const SV_I18N = {
     pin_mismatch: 'No coinciden.',
     del_msg: '¿Borrar este perfil y todos sus datos? No se puede deshacer.',
     del_yes: 'Borrar',
+    // --- Un nodo de la red (dotrino-node) ---
+    tag_node: 'Nodo',
+    node_title: '¿Este nodo es tuyo?',
+    node_desc: 'Un nodo pasa mensajes entre aparatos que no consiguen hablarse directo. No puede leerlos. Las aplicaciones solo usan los nodos que una cuenta reconoce como suyos.',
+    node_key: (k) => `Nodo ${k}`,
+    node_yes: 'Sí, es mío',
+    node_sending: 'Firmando y enviando…',
+    node_done: 'Listo: el nodo ya es tuyo. Las aplicaciones empiezan a usarlo en unos minutos.',
+    node_fail: (m) => `No se pudo: ${m}. Comprueba que el nodo esté encendido y vuelve a probar.`,
     // --- Entrar en otro navegador (sesiones) ---
     tag_sessions: 'Entrar',
     ses_title: 'Entrar en otro navegador',
@@ -789,6 +802,15 @@ const SV_I18N = {
     pin_mismatch: 'They do not match.',
     del_msg: 'Delete this profile and all its data? This cannot be undone.',
     del_yes: 'Delete',
+    // --- A network node (dotrino-node) ---
+    tag_node: 'Node',
+    node_title: 'Is this node yours?',
+    node_desc: 'A node passes messages between devices that cannot reach each other directly. It cannot read them. Apps only use nodes that an account recognizes as its own.',
+    node_key: (k) => `Node ${k}`,
+    node_yes: 'Yes, it is mine',
+    node_sending: 'Signing and sending…',
+    node_done: 'Done: the node is yours. Apps start using it within a few minutes.',
+    node_fail: (m) => `It did not work: ${m}. Check that the node is running and try again.`,
     // --- Signing in on another browser (sessions) ---
     tag_sessions: 'Sign in',
     ses_title: 'Sign in on another browser',
@@ -937,6 +959,33 @@ async function sesTransport (sessionKey, encPrivateKey) {
     sign: (d) => signWithDevice({ privateJwk: sessionKey.privateJwk, data: d })
   })
   return client
+}
+
+/**
+ * «ESTE NODO ES MÍO» (dotrino-node): la cuenta activa lo firma (`signedFor`, aud `dotrino-node`)
+ * y se lo manda sellado al nodo, que lo enseña a quien se apoya en él (proxy-client ≥ 0.81.0).
+ * @param {string} node la llave del nodo
+ */
+async function nodeMode (node) {
+  injectVaultStyles()
+  const label = await keyLabel(node)
+  vaultShell(svt('node_title'), `<p class="muted">${esc(svt('node_desc'))}</p>
+    <p><code>${esc(svt('node_key', label))}</code></p>
+    <div id="node-box"><button class="btn" id="node-yes" data-testid="node-claim">${esc(svt('node_yes'))}</button></div>`, svt('tag_node'))
+  wireLangReload()
+  const box = byId('node-box')
+  byId('node-yes').addEventListener('click', async () => {
+    box.innerHTML = `<p class="muted">${esc(svt('node_sending'))}</p>`
+    try {
+      const id = await Identity.connect()
+      const claim = await signedFor(id, { aud: 'dotrino-node', fields: { node }, ttlMs: 365 * 24 * 60 * 60 * 1000 })
+      const client = await sesIdentityTransport(id)
+      await client.sendSealed([node], { type: 'dotrino-node-claim', claim }, { app: 'dotrino-node' })
+      box.innerHTML = `<div class="banner ok" data-testid="node-claimed">${esc(svt('node_done'))}</div>`
+    } catch (e) {
+      box.innerHTML = `<div class="banner bad">${esc(svt('node_fail', /** @type {any} */ (e)?.code || /** @type {any} */ (e)?.message || String(e)))}</div>`
+    }
+  })
 }
 
 async function sessionsMode () {
@@ -1600,6 +1649,7 @@ async function main() {
   if (data.mode === 'vault' || pendingPair) return vaultMode(data.qr)
   if (data.mode === 'selfvault') return selfVaultMode()
   if (data.mode === 'sessions') return sessionsMode()
+  if (data.mode === 'node' && data.node) return nodeMode(data.node)
 
   // ── VALIDAR: firma del contenido + reputación del remitente, en un paso ──
   if (data.mode === 'validate') {
