@@ -12,6 +12,7 @@
  * Reutiliza @dotrino/identity + @dotrino/profile + @dotrino/reputation. La
  * verificación es client-side (solo necesita la clave PÚBLICA, que va en el link).
  */
+import { safeReturnUrl } from './returnUrl.js'
 import { Identity } from '@dotrino/identity'
 // verifyDeviceSig: la misma función que reexporta '@dotrino/identity', importada de donde
 // vive (el `.d.ts` de la raíz del pilar no la declara).
@@ -1476,7 +1477,7 @@ const LOGIN_I18N = {
 async function loginMode () {
   injectVaultStyles()
   const t = LOGIN_I18N[svLang] || LOGIN_I18N.es
-  const returnUrl = new URLSearchParams(location.search).get('return') || ''
+  const returnUrl = safeReturnUrl(new URLSearchParams(location.search).get('return'))
 
   vaultShell(t.title, `<div class="vault-wrap">
     <p>${esc(t.lead)}</p>
@@ -1570,7 +1571,7 @@ async function loginMode () {
 async function createProfileMode () {
   injectVaultStyles()
   const t = CREATE_I18N[svLang] || CREATE_I18N.es
-  const returnUrl = new URLSearchParams(location.search).get('return') || ''
+  const returnUrl = safeReturnUrl(new URLSearchParams(location.search).get('return'))
 
   vaultShell(t.title, `<div class="vault-wrap">
     <p>${esc(t.lead)}</p>
